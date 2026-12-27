@@ -283,7 +283,7 @@ function readRoute() {
   const book = books.find((entry) => entry.id === bookId);
   const index = Number(page) - 1;
   if (book && Number.isInteger(index) && index >= 0 && index < book.pages.length) {
-    showBook(book, index, "none");
+    if (currentBook?.id !== book.id || pageIndex !== index) showBook(book, index, "none");
   } else {
     showShelf({ updateLocation: false, focus: false });
   }
