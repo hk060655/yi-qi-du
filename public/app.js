@@ -5,6 +5,7 @@ const byId = (id) => document.getElementById(id);
 const storyPlayer = byId("story-player");
 const dialog = byId("voice-dialog");
 const samplePlayer = byId("sample-player");
+const pageSelect = byId("page-select");
 const sampleText = byId("sample-text").textContent.trim();
 const recordControl = byId("start-record");
 const fileControl = byId("audio-file");
@@ -25,6 +26,7 @@ let secureRecordingUrl = null;
 let toastTimer;
 let generation = null;
 let playbackKey = null;
+let playThrough = false;
 const audioCache = new Map();
 
 let recording = null;
@@ -69,7 +71,14 @@ function setPlayerState(state) {
   byId("play-page").disabled = state === "loading";
 }
 
-function stopPlayback() {
+function setPlayThrough(active) {
+  playThrough = active;
+  byId("play-book-label").textContent = active ? "停止连播" : "播放全书";
+  byId("play-book-icon").setAttribute("href", active ? "#stop" : "#play");
+}
+
+function stopPlayback(keepSequence = false) {
+  if (!keepSequence) setPlayThrough(false);
   const pending = generation;
   generation = null;
   pending?.abort();
@@ -235,9 +244,9 @@ function showShelf({ updateLocation = true, focus = true } = {}) {
   }
 }
 
-function showBook(book, index, route = "replace") {
+function showBook(book, index, route = "replace", keepSequence = false) {
   const opening = currentBook !== book;
-  stopPlayback();
+  stopPlayback(keepSequence);
   currentBook = book;
   pageIndex = index;
   const page = book.pages[index];
@@ -255,22 +264,9 @@ function showBook(book, index, route = "replace") {
   byId("next-label").textContent = last ? "读完了" : "下一页";
 
   if (opening) {
-    const dots = book.pages.map((_, dotIndex) => {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "dot-button";
-      button.setAttribute("aria-label", `第 ${dotIndex + 1} 页`);
-      button.addEventListener("click", () => {
-        if (dotIndex !== pageIndex) showBook(book, dotIndex);
-      });
-      return button;
-    });
-    byId("page-dots").replaceChildren(...dots);
+    pageSelect.replaceChildren(...book.pages.map((_, page) => new Option(`第 ${page + 1} 页`, page)));
   }
-  for (const [dotIndex, dot] of Array.from(byId("page-dots").children).entries()) {
-    if (dotIndex === index) dot.setAttribute("aria-current", "page");
-    else dot.removeAttribute("aria-current");
-  }
+  pageSelect.value = String(index);
 
   if (route !== "none") {
     const url = `#${book.id}/${index + 1}`;
@@ -347,9 +343,10 @@ async function playPage() {
       return;
     }
     if (!voice) {
+      setPlayThrough(false);
       if (!familyVoice || (cloudTrial && !familyVoice.cloudConsent)) openVoiceDialog();
       else setPlayStatus(engineState === "ready" ? "请在声音设置中切换到家人朗读。"
-        : "这台 Mac 的语音引擎尚未就绪。");
+        : "语音引擎尚未就绪，请稍后重试。");
       return;
     }
   }
@@ -387,7 +384,7 @@ async function playPage() {
       } catch (error) {
         if (generation !== request) return;
         setPlayerState("idle");
-        setPlayStatus(error.name === "TypeError" ? "连接中断，请确认试用电脑仍在运行后重试。" : error.message);
+        setPlayStatus(error.name === "TypeError" ? "连接中断，请再点一次播放。" : error.message);
         return;
       } finally {
         if (generation === request) generation = null;
@@ -405,6 +402,18 @@ async function playPage() {
     setPlayStatus(error.name === "NotAllowedError" ? "朗读已准备好，请再点一次播放。" : "这段音频无法播放，请再试一次。");
     if (error.name !== "NotAllowedError") playbackKey = null;
   }
+}
+
+function continueBook(start) {
+  const book = currentBook;
+  const next = book.pages.findIndex((page, index) => index >= start && page.text?.trim());
+  if (next < 0) {
+    setPlayThrough(false);
+    setPlayStatus(start ? "整本绘本已播放完毕。" : "这本书没有可朗读的文字。");
+    return;
+  }
+  showBook(book, next, "replace", true);
+  void playPage();
 }
 
 function refreshDialog() {
@@ -639,6 +648,17 @@ byId("start-record").addEventListener("click", recordOrStop);
 byId("consent").addEventListener("change", refreshRecordControls);
 byId("transcript").addEventListener("input", refreshRecordControls);
 byId("play-page").addEventListener("click", playPage);
+byId("play-book").addEventListener("click", () => {
+  if (!currentBook) return;
+  if (playThrough) stopPlayback();
+  else {
+    setPlayThrough(true);
+    continueBook(0);
+  }
+});
+pageSelect.addEventListener("change", () => {
+  if (currentBook) showBook(currentBook, Number(pageSelect.value));
+});
 const configureBookImportForCloud = initBookImport((book) => {
   importedBooks.unshift(book);
   renderShelf();
@@ -679,7 +699,9 @@ storyPlayer.addEventListener("pause", () => {
   if (playbackKey && storyPlayer.paused && !storyPlayer.ended) setPlayerState("paused");
 });
 storyPlayer.addEventListener("ended", () => {
-  if (playbackKey) setPlayerState("ended");
+  if (!currentBook || !playbackKey || !storyPlayer.ended) return;
+  setPlayerState("ended");
+  if (playThrough) continueBook(pageIndex + 1);
 });
 window.addEventListener("popstate", readRoute);
 

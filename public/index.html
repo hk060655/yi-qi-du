@@ -76,27 +76,34 @@
         <img class="page-art" id="page-art" alt="">
         <div class="page-copy">
           <p class="english" id="page-text" lang="en"></p>
+          <button class="button voice-choice" id="voice-choice" aria-haspopup="dialog" type="button">
+            <svg class="icon" aria-hidden="true"><use href="#waves"></use></svg><span id="voice-choice-label">示例朗读</span>
+          </button>
+        </div>
+      </div>
+      <button class="button bare" id="delete-imported-book" type="button" hidden>从本地书架删除</button>
+      <div class="reader-dock">
+        <div class="reader-dock-inner">
           <div class="playback">
             <button class="button primary play-button" id="play-page" type="button">
               <svg class="icon" aria-hidden="true"><use id="play-icon" href="#play"></use></svg><span id="play-label">播放本页</span>
             </button>
-            <button class="button voice-choice" id="voice-choice" aria-haspopup="dialog" type="button">
-              <svg class="icon" aria-hidden="true"><use href="#waves"></use></svg><span id="voice-choice-label">示例朗读</span>
+            <button class="button outline play-button" id="play-book" type="button">
+              <svg class="icon" aria-hidden="true"><use id="play-book-icon" href="#play"></use></svg><span id="play-book-label">播放全书</span>
             </button>
           </div>
+          <nav class="page-controls" aria-label="绘本翻页">
+            <button class="button outline page-button" id="previous-page" type="button">
+              <svg class="icon" aria-hidden="true"><use href="#left"></use></svg>上一页
+            </button>
+            <select id="page-select" class="page-select" aria-label="跳到指定页"></select>
+            <button class="button outline page-button" id="next-page" type="button">
+              <span id="next-label">下一页</span><svg class="icon" aria-hidden="true"><use href="#right"></use></svg>
+            </button>
+          </nav>
           <p class="reader-message" id="play-status" role="status" hidden></p>
         </div>
       </div>
-      <nav class="page-controls" aria-label="绘本翻页">
-        <button class="button outline page-button" id="previous-page" type="button">
-          <svg class="icon" aria-hidden="true"><use href="#left"></use></svg>上一页
-        </button>
-        <div class="page-dots" id="page-dots" aria-label="跳到指定页"></div>
-        <button class="button outline page-button" id="next-page" type="button">
-          <span id="next-label">下一页</span><svg class="icon" aria-hidden="true"><use href="#right"></use></svg>
-        </button>
-      </nav>
-      <button class="button bare" id="delete-imported-book" type="button" hidden>从本地书架删除</button>
     </section>
   </main>
 
