@@ -51,7 +51,7 @@ export function localLibrary(root, enabled, { directory = process.env.BOOK_LIBRA
     }
   }
 
-  async function save(data) {
+  async function save(data, owner) {
     const title = typeof data?.title === "string" ? data.title.trim() : "";
     if (!title || title.length > 100 || !Array.isArray(data?.pages) || data.pages.length < 1 || data.pages.length > 24) {
       throw new Error("请填写书名，并添加 1 至 24 页。");
@@ -68,7 +68,7 @@ export function localLibrary(root, enabled, { directory = process.env.BOOK_LIBRA
       return { text: page.text.trim(), alt: "第 " + (index + 1) + " 页" };
     });
     const id = "local-" + randomUUID();
-    const book = { id, title, subtitle: "我的绘本", imported: true, createdAt: new Date().toISOString(), pages };
+    const book = { id, title, subtitle: "我的绘本", imported: true, createdAt: new Date().toISOString(), pages, ...(owner && { owner }) };
     await mkdir(directory, { recursive: true, mode: 0o700 });
     const staged = await mkdtemp(join(directory, ".draft-"));
     try {

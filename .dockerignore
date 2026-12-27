@@ -2,6 +2,7 @@
 !package.json
 !package-lock.json
 !server.mjs
+!cloud-start.mjs
 !cloud-reading.mjs
 !local-library.mjs
 !narration-cache.mjs

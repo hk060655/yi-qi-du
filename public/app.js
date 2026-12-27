@@ -246,7 +246,7 @@ function showBook(book, index, route = "replace") {
   byId("reader").hidden = false;
   byId("reader-title").textContent = book.title;
   byId("reader-sheet").classList.toggle("imported-book", book.imported === true);
-  byId("delete-imported-book").hidden = !book.imported;
+  byId("delete-imported-book").hidden = !book.imported || (cloudTrial && !book.canDelete);
   byId("page-count").textContent = `${index + 1} / ${book.pages.length} 页`;
   byId("page-art").src = coverPath(book, index);
   byId("page-art").alt = page.alt;
@@ -648,7 +648,7 @@ const configureBookImportForCloud = initBookImport((book) => {
 });
 byId("delete-imported-book").addEventListener("click", async () => {
   const book = currentBook;
-  if (!book?.imported || !window.confirm(`从书架删除《${book.title}》？`)) return;
+  if (!book?.imported || (cloudTrial && !book.canDelete) || !window.confirm(`从书架删除《${book.title}》？`)) return;
   try {
     const response = await fetch(`/api/private-books/${book.id}`, { method: "DELETE" });
     if (!response.ok) throw new Error("删除失败");

@@ -155,7 +155,7 @@ export function initBookImport(onSaved) {
   return () => {
     cloud = true;
     files.accept = "image/jpeg,image/png,image/webp";
-    byId("import-book-intro").textContent = "选择书页照片。照片会发送给 Gemini 提取英文，保存前可核对原文。";
+    byId("import-book-intro").textContent = "照片会发送给 Gemini 提取英文。核对并保存后，任何访问本站的人都可以阅读这本书。";
     byId("import-book-file-label").textContent = "选书页照片";
   };
 }

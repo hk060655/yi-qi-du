@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
-import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
 import { networkInterfaces, tmpdir } from "node:os";
@@ -10,7 +10,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { localLibrary } from "./local-library.mjs";
 import { isVoiceId, narrationCache } from "./narration-cache.mjs";
-import { cloudVoice, scanEnglishPage } from "./cloud-reading.mjs";
+import { cloudVoice, scanEnglishPage, trialUsage } from "./cloud-reading.mjs";
 
 const root = fileURLToPath(new URL(".", import.meta.url));
 const webRoot = join(root, "public");
@@ -24,15 +24,17 @@ const { AI_BUILDER_TOKEN, DASHSCOPE_API_KEY, DASHSCOPE_WORKSPACE_ID, YIQIDU_TRIA
 const cloudTrial = hosted && Boolean(AI_BUILDER_TOKEN && DASHSCOPE_API_KEY &&
   /^[a-z0-9-]{3,63}$/.test(DASHSCOPE_WORKSPACE_ID ?? "") && (YIQIDU_TRIAL_PASSWORD?.length ?? 0) >= 24);
 const recordingPreview = hosted && !cloudTrial;
-const cloudDirectory = process.env.YIQIDU_DATA_DIR ?? join(tmpdir(), "yi-qi-du-trial");
+const cloudDirectory = process.env.YIQIDU_DATA_DIR ?? process.env.RAILWAY_VOLUME_MOUNT_PATH ?? join(tmpdir(), "yi-qi-du-trial");
+const reserve = cloudTrial ? trialUsage(cloudDirectory) : null;
 const cloud = cloudTrial ? cloudVoice({ key: DASHSCOPE_API_KEY, workspace: DASHSCOPE_WORKSPACE_ID,
-  directory: join(cloudDirectory, "voices") }) : null;
+  directory: join(cloudDirectory, "voices"), reserve }) : null;
 const library = cloudTrial ? localLibrary(root, true, {
   directory: join(cloudDirectory, "books"),
-  scanPage(bytes, format) {
+  async scanPage(bytes, format) {
     if (format !== "image" || bytes.length < 4 || bytes[0] !== 255 || bytes[1] !== 216 || bytes.at(-2) !== 255 || bytes.at(-1) !== 217) {
       throw new Error("请上传一张可以打开的书页照片。");
     }
+    await reserve("scans");
     return scanEnglishPage(bytes, AI_BUILDER_TOKEN);
   }
 }) : localLibrary(root, !hosted && process.platform === "darwin");
@@ -60,18 +62,55 @@ const cloudAuthorization = cloudTrial
   ? Buffer.from("Basic " + Buffer.from(`family:${YIQIDU_TRIAL_PASSWORD}`).toString("base64")) : null;
 
 function verifyCloudTrial(request, response) {
-  const given = Buffer.from(request.headers.authorization ?? "");
-  if (given.length !== cloudAuthorization.length || !timingSafeEqual(given, cloudAuthorization)) {
-    response.setHeader("WWW-Authenticate", 'Basic realm="Yi Qi Du Family Trial", charset="UTF-8"');
-    sendJSON(response, 401, { error: "请输入家庭试用账号和密码。" });
-    return false;
-  }
   const site = request.headers["sec-fetch-site"];
   if (!["GET", "HEAD"].includes(request.method) && site && site !== "same-origin") {
     sendJSON(response, 403, { error: "请直接在一起读网页内操作。" });
     return false;
   }
   return true;
+}
+
+function equal(left, right) {
+  const first = Buffer.from(left ?? "");
+  const second = Buffer.from(right);
+  return first.length === second.length && timingSafeEqual(first, second);
+}
+
+function cloudBrowser(request, response) {
+  const token = (request.headers.cookie ?? "").split(/;\s*/)
+    .find((entry) => entry.startsWith("__Host-yiqidu_browser="))?.slice("__Host-yiqidu_browser=".length);
+  const [id, signature] = token?.split(".") ?? [];
+  const sign = (value) => createHmac("sha256", YIQIDU_TRIAL_PASSWORD).update("voice-browser:" + value).digest("base64url");
+  if (isVoiceId(id) && equal(signature, sign(id))) return id;
+  const browser = randomBytes(16).toString("hex");
+  response.setHeader("Set-Cookie", `__Host-yiqidu_browser=${browser}.${sign(browser)}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=15552000`);
+  return browser;
+}
+
+async function ownsVoice(id, browser, claim = false) {
+  if (!cloudTrial) return true;
+  if (!isVoiceId(id)) return false;
+  const directory = join(cloudDirectory, "voice-owners");
+  const owner = join(directory, id);
+  if (claim) {
+    await mkdir(directory, { recursive: true, mode: 0o700 });
+    try {
+      await writeFile(owner, browser, { mode: 0o600, flag: "wx" });
+      return true;
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+    }
+  }
+  const stored = await readFile(owner, "utf8").catch((error) => {
+    if (error.code === "ENOENT") return "";
+    throw error;
+  });
+  return equal(stored, browser);
+}
+
+function shelfEntry(book, browser) {
+  const { owner, ...entry } = book;
+  return { ...entry, canDelete: !cloudTrial || owner === browser };
 }
 
 function isLocal(request) {
@@ -260,13 +299,14 @@ const narration = narrationCache(
   cloudTrial ? cloud.synthesize : synthesize
 );
 
-async function prepareNarration(request, response) {
+async function prepareNarration(request, response, browser) {
   if (voiceState !== "ready") return sendJSON(response, 503, { error: "语音引擎尚未就绪。" });
   const body = await parseBody(request);
   const reference = referenceFrom(body);
   if (!reference || !isVoiceId(body?.voiceId)) {
     return sendJSON(response, 400, { error: "请确认录音、中文原文和本人同意后再试。" });
   }
+  if (!await ownsVoice(body.voiceId, browser, true)) return sendJSON(response, 404, { error: "找不到这个声音。" });
   const shelf = cloudTrial ? [books.get("kite")] : [...books.values(), ...await library.list()];
   const pages = shelf.flatMap((book) => book.pages.flatMap((page, index) =>
     page.text ? [{ book:book.id, index, text:page.text }] : []
@@ -278,7 +318,7 @@ async function prepareNarration(request, response) {
   }
 }
 
-async function narrate(request, response) {
+async function narrate(request, response, browser) {
   if (voiceState !== "ready") {
     const error = voiceState === "starting"
       ? "语音引擎正在启动，请稍等再试。"
@@ -298,6 +338,9 @@ async function narrate(request, response) {
   }
   if (!page?.text || (body?.sample !== undefined && !reference) || (!useCache && !reference)) {
     return sendJSON(response, 400, { error: "请确认录音、中文原文和本人同意后再试。" });
+  }
+  if (!await ownsVoice(body.voiceId, browser, Boolean(reference))) {
+    return sendJSON(response, 409, { error: "这一页还需要准备录音。", code: "reference-required" });
   }
   if (!useCache && pendingTasks.size >= 3) {
     return sendJSON(response, 429, { error: "还有绘本正在生成，请稍等再试。" });
@@ -348,20 +391,25 @@ async function handleRequest(request, response) {
     if (path === "/health" && request.method === "GET") return sendJSON(response, 200, { ok: true });
     if (cloudTrial && !verifyCloudTrial(request, response)) return;
     if (!verifyAccess(request, response, url)) return;
+    const browser = cloudTrial && (path === "/" || path.startsWith("/api/")) ? cloudBrowser(request, response) : null;
     if (path === "/api/status" && request.method === "GET") {
       return sendJSON(response, 200, { voice: voiceState, recordingUrl, bookImport: library.canScan, narrationCache: !recordingPreview, cloudTrial });
     }
     if (cloudTrial && path === "/books.json" && request.method === "GET") return sendJSON(response, 200, [books.get("kite")]);
     if (path === "/api/narrate" && request.method === "POST" && !recordingPreview) {
-      return await narrate(request, response);
+      return await narrate(request, response, browser);
     }
     if (!recordingPreview) {
       if (path === "/api/narration/prepare" && request.method === "POST") {
-        return await prepareNarration(request, response);
+        return await prepareNarration(request, response, browser);
       }
       const voice = /^\/api\/narration\/voice\/([a-f0-9]{32})$/.exec(path);
-      if (voice && request.method === "GET") return sendJSON(response, 200, await narration.status(voice[1]));
+      if (voice && request.method === "GET") {
+        const status = await ownsVoice(voice[1], browser) ? await narration.status(voice[1]) : { total: 0, ready: 0, pending: 0, failed: 0 };
+        return sendJSON(response, 200, status);
+      }
       if (voice && request.method === "DELETE") {
+        if (!await ownsVoice(voice[1], browser)) return response.writeHead(204).end();
         await narration.forgetVoice(voice[1]);
         if (cloud) await cloud.forget(voice[1]);
         return response.writeHead(204).end();
@@ -372,12 +420,13 @@ async function handleRequest(request, response) {
         return await importBookPages(request, response, url.searchParams.get("format"));
       }
       if (path === "/api/private-books" && request.method === "GET") {
-        return sendJSON(response, 200, await library.list());
+        return sendJSON(response, 200, (await library.list()).map((book) => shelfEntry(book, browser)));
       }
       if (path === "/api/private-books" && request.method === "POST") {
         try {
           const data = await parseBody(request, 20_000_000);
-          return sendJSON(response, 201, await library.save(data));
+          if (cloudTrial) await reserve("books");
+          return sendJSON(response, 201, shelfEntry(await library.save(data, browser), browser));
         } catch (error) {
           return sendJSON(response, 400, { error: error.message });
         }
@@ -388,9 +437,16 @@ async function handleRequest(request, response) {
         if (bytes) return response.writeHead(200, { "Content-Type": "image/jpeg", "Cache-Control": "no-store" }).end(bytes);
       }
       const remove = /^\/api\/private-books\/(local-[a-f0-9-]+)$/.exec(path);
-      if (remove && request.method === "DELETE" && await library.remove(remove[1])) {
-        await narration.forgetBook(remove[1]);
-        return response.writeHead(204).end();
+      if (remove && request.method === "DELETE") {
+        const book = await library.find(remove[1]);
+        if (!book) return sendJSON(response, 404, { error: "找不到这本书。" });
+        if (cloudTrial && book.owner !== browser && !equal(request.headers.authorization, cloudAuthorization)) {
+          return sendJSON(response, 403, { error: "只有上传者可以删除这本书。" });
+        }
+        if (await library.remove(book.id)) {
+          await narration.forgetBook(book.id);
+          return response.writeHead(204).end();
+        }
       }
     }
     if (request.method === "GET" || request.method === "HEAD") return await sendAsset(request, response, path);

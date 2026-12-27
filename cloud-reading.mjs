@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import WebSocket from "ws";
@@ -7,6 +7,32 @@ import WebSocket from "ws";
 const voiceModel = "cosyvoice-v3-flash";
 const ocrError = "Gemini 暂时无法识别这页，请重试或换一张清晰的照片。";
 const voiceError = "百炼暂时无法生成朗读，请稍后再试。";
+
+export function trialUsage(directory) {
+  const file = join(directory, "trial-usage.json");
+  const limits = { characters: 10000, voices: 10, scans: 30, books: 10 };
+  let queue = Promise.resolve();
+  return (kind, amount = 1) => {
+    const operation = queue.then(async () => {
+      const day = new Date().toISOString().slice(0, 10);
+      const stored = await readFile(file, "utf8").then(JSON.parse).catch((error) => {
+        if (error.code === "ENOENT") return {};
+        throw error;
+      });
+      const state = stored.day === day ? stored : { day };
+      if ((state[kind] ?? 0) + amount > limits[kind]) {
+        throw new Error("今天的试用额度已用完，已生成的朗读仍可播放。");
+      }
+      state[kind] = (state[kind] ?? 0) + amount;
+      await mkdir(directory, { recursive: true, mode: 0o700 });
+      const staged = file + ".tmp";
+      await writeFile(staged, JSON.stringify(state), { mode: 0o600 });
+      await rename(staged, file);
+    });
+    queue = operation.catch(() => {});
+    return operation;
+  };
+}
 
 async function postJSON(url, key, body, message) {
   try {
@@ -95,7 +121,7 @@ function renderVoice(host, key, voice, text) {
   });
 }
 
-export function cloudVoice({ key, workspace, directory }) {
+export function cloudVoice({ key, workspace, directory, reserve }) {
   const host = `${workspace}.ap-southeast-1.maas.aliyuncs.com`;
   const metaFile = (id) => join(directory, id + ".json");
   const pending = new Map();
@@ -115,6 +141,7 @@ export function cloudVoice({ key, workspace, directory }) {
   async function getId(id, sample) {
     const known = await readId(id);
     if (known) return known;
+    await reserve("voices");
     await mkdir(directory, { recursive: true, mode: 0o700 });
     const response = await control({ action: "create_voice", target_model: voiceModel,
       prefix: "y" + id.slice(0, 9), language_hints: ["zh"], audio: "data:audio/wav;base64," + sample });
@@ -145,6 +172,7 @@ export function cloudVoice({ key, workspace, directory }) {
       }
     }
     if (deleted.has(voiceId) || !ready.has(voice)) throw new Error(voiceError);
+    await reserve("characters", [...text].length);
     return renderVoice(host, key, voice, text);
   }
 
