@@ -4,9 +4,13 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "start": "node server.mjs"
+    "start": "node server.mjs",
+    "setup:book-import": "mkdir -p .runtime && swiftc -module-cache-path .runtime/swift-cache -O -o .runtime/scan-book scan-book.swift"
   },
   "engines": {
     "node": ">=20"
+  },
+  "dependencies": {
+    "ws": "8.23.4"
   }
 }

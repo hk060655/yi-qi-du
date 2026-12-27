@@ -51,8 +51,14 @@
       <section class="shelf" aria-labelledby="shelf-title">
         <div class="section-heading">
           <h2 id="shelf-title">选一本绘本</h2>
-          <p id="shelf-note">点开一本，就能试听英文朗读。</p>
+          <div class="shelf-actions">
+            <p id="shelf-note">点开一本，就能试听英文朗读。</p>
+            <button class="button outline" id="open-book-import" type="button" hidden>
+              <svg class="icon" aria-hidden="true"><use href="#upload"></use></svg>导入绘本
+            </button>
+          </div>
         </div>
+        <p class="reader-message" id="preparation-status" role="status" hidden></p>
         <div class="shelf-grid" id="books"></div>
         <p id="shelf-error" class="notice" role="alert" hidden>绘本加载失败，请刷新网页再试。</p>
       </section>
@@ -66,7 +72,7 @@
         <h1 id="reader-title" tabindex="-1" lang="en"></h1>
         <span class="page-count" id="page-count" aria-live="polite"></span>
       </div>
-      <div class="sheet">
+      <div class="sheet" id="reader-sheet">
         <img class="page-art" id="page-art" alt="">
         <div class="page-copy">
           <p class="english" id="page-text" lang="en"></p>
@@ -90,8 +96,48 @@
           <span id="next-label">下一页</span><svg class="icon" aria-hidden="true"><use href="#right"></use></svg>
         </button>
       </nav>
+      <button class="button bare" id="delete-imported-book" type="button" hidden>从本地书架删除</button>
     </section>
   </main>
+
+  <dialog id="book-import-dialog" aria-labelledby="book-import-heading">
+    <div class="dialog-content">
+      <div class="dialog-header">
+        <h2 id="book-import-heading">导入自己的绘本</h2>
+        <button class="button close-button" id="close-book-import" type="button" aria-label="关闭绘本导入">
+          <svg class="icon" aria-hidden="true"><use href="#close"></use></svg>
+        </button>
+      </div>
+      <p class="dialog-intro" id="import-book-intro">选书页照片或 PDF，Mac 会识别每页英文。书页保存在这台 Mac。</p>
+      <label class="field">
+        <span>书名</span>
+        <input id="import-book-title" maxlength="100" placeholder="输入绘本书名">
+      </label>
+      <label class="button outline upload-button" for="import-book-files">
+        <svg class="icon" aria-hidden="true"><use href="#upload"></use></svg><span id="import-book-file-label">选照片或 PDF</span>
+        <input id="import-book-files" type="file" accept="image/*,.heic,.heif,application/pdf,.pdf" multiple>
+      </label>
+      <p class="record-hint" id="import-book-status" role="status"></p>
+      <section id="import-page-review" hidden>
+        <div class="import-pager">
+          <button class="button outline" id="import-back" type="button">上一页</button>
+          <span id="import-page-number" aria-live="polite"></span>
+          <button class="button outline" id="import-next" type="button">下一页</button>
+        </div>
+        <img id="import-page-image" alt="待校对的绘本书页">
+        <label class="field">
+          <span>核对这页英文</span>
+          <textarea id="import-page-text" lang="en" rows="3" maxlength="3000"></textarea>
+        </label>
+        <div class="import-order">
+          <button class="button bare" id="import-move-back" type="button">向前移</button>
+          <button class="button bare" id="import-move-next" type="button">向后移</button>
+          <button class="button bare" id="import-remove-page" type="button">移除本页</button>
+        </div>
+      </section>
+      <button class="button primary save-button" id="save-import-book" type="button" disabled>保存绘本</button>
+    </div>
+  </dialog>
 
   <dialog id="voice-dialog" aria-labelledby="voice-title">
     <div class="dialog-content">
@@ -140,7 +186,7 @@
         <input type="checkbox" id="consent">
         <span id="voice-consent-text">我是录音本人，我同意用这段声音生成绘本朗读。</span>
       </label>
-      <p class="privacy-note" id="voice-privacy-note">原始录音保存在当前浏览器。生成朗读时，录音发到运行这套原型的电脑处理。</p>
+      <p class="privacy-note" id="voice-privacy-note">录音保存在当前浏览器。保存后，Mac 会在后台生成书架里的朗读并把音频缓存在本机。</p>
       <button class="button primary save-button" id="save-voice" type="button" disabled>保存声音</button>
       <button class="button bare demo-button" id="use-demo" type="button" hidden>切换到示例朗读</button>
     </div>

@@ -1,5 +1,9 @@
 *
 !package.json
+!package-lock.json
 !server.mjs
+!cloud-reading.mjs
+!local-library.mjs
+!narration-cache.mjs
 !public/
 !public/**

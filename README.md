@@ -5,10 +5,10 @@
 ## 试用
 
 1. 用手机浏览器打开同一 Wi-Fi 的 HTTPS 录音链接，点「开始录音」。请长辈本人念屏幕上的中文，点「结束录音」，试听并确认同意后保存。
-2. 家长在书架选一本绘本，点「播放本页」。使用家人音色时，第一次播放某一页会先生成音频。
+2. 保存声音后，Mac 会在后台逐页准备书架里的朗读。书架会显示准备进度。点到尚未就绪的页面时，Mac 会优先处理这一页。
 3. 用「上一页」「下一页」翻页，或点下方的圆点。点当前声音可以切换示例朗读，或删除保存在浏览器里的录音。
 
-原始录音保存在当前浏览器。使用家人音色时，录音随请求发送到运行原型的电脑，由本地模型生成该页的英文音频。服务器不写入原始录音或生成音频，浏览器只在当前打开的页面里缓存生成音频。
+原始录音保存在当前浏览器。为了生成朗读，浏览器会将录音发到运行原型的 Mac。Mac 在内存里处理录音，将生成的逐页音频缓存在 `.runtime/narration-v1/`。已准备好的页面可以反复播放，删除声音时也会删除相应的本机音频缓存。
 
 ## AI Builders 网页录音试用
 
@@ -16,7 +16,7 @@
 
 ## 本地运行
 
-需要 Node.js 20+。只试用示例朗读时，直接执行 `npm start`，然后打开 [http://localhost:4173](http://localhost:4173)。
+需要 Node.js 20+。先执行 `npm ci`，再执行 `npm start`，然后打开 [http://localhost:4173](http://localhost:4173)。
 
 使用家人音色需要 Apple Silicon Mac、可以访问 Metal 的终端、Python 3.10+，以及约 2 GB 的首次下载空间。以下命令适用于已安装 Python 3.13 的环境。
 
@@ -28,7 +28,11 @@ HF_HOME="$PWD/.runtime/hf" HF_HUB_DISABLE_IMPLICIT_TOKEN=1 .venv/bin/python -c '
 npm start
 ```
 
-等终端显示语音引擎已就绪即可朗读。模型只合成项目内两本绘本的原文。 [Qwen3-TTS 模型](https://huggingface.co/mlx-community/Qwen3-TTS-12Hz-0.6B-Base-4bit) · [MLX Audio](https://pypi.org/project/mlx-audio/0.6.13/)
+等终端显示语音引擎已就绪即可朗读。模型按书架中保存的英文原文逐页合成。 [Qwen3-TTS 模型](https://huggingface.co/mlx-community/Qwen3-TTS-12Hz-0.6B-Base-4bit) · [MLX Audio](https://pypi.org/project/mlx-audio/0.6.13/)
+
+### 导入家里的绘本
+
+在 Mac 上先执行 `npm run setup:book-import`，再启动本地版。在书架点「导入绘本」，选择书页照片或 PDF，核对英文、调整页序，再点「保存绘本」。书页识别和保存都在运行原型的 Mac 上完成。私有书架保存在 `.runtime/private-books/`。已有家人声音时，保存新书也会启动后台朗读准备。
 
 ## 手机首次开启网页录音
 
@@ -50,3 +54,18 @@ HOST=0.0.0.0 npm start
 ## 插画
 
 [插画目录](public/art/)内的插画通过内置 ImageGen 生成，再裁切和压缩为网页用的 WebP。首页插画是奶奶和孩子坐在紫色调窗边共读的水粉画。《A Kite for Bao》是小熊和奶奶在风里放红风筝的四幕故事。《The Moonlight Seed》是戴黄围巾的小兔找种子、浇水、等待种子发芽和看花开的四幕故事。两本书采用纸张质感的水粉和彩铅插画，画面不带文字。
+## 公网 API 试用
+
+公网容器默认提供浏览器录音和示例配音。试用后端在服务端同时收到以下配置时启用。
+
+| 变量 | 配置 |
+| --- | --- |
+| `AI_BUILDER_TOKEN` | AI Builders 注入，用于调用 Gemini Flash |
+| `DASHSCOPE_API_KEY` | 新加坡百炼工作空间的密钥，由托管方通过其服务端密钥渠道注入 |
+| `DASHSCOPE_WORKSPACE_ID` | 新加坡百炼工作空间 ID |
+| `YIQIDU_TRIAL_PASSWORD` | 独立随机试用密码，至少 24 个字符，登录用户名为 `family` |
+| `YIQIDU_DATA_DIR` | 可选的私有持久化卷目录，需允许容器的 `node` 用户写入 |
+
+AI Builders 的普通部署参数仅适合非机密配置。请向课程团队询问服务端密钥注入渠道，再在那里填写密钥和试用密码。本机测试云端流程时，可以将这些变量和 `APP_MODE=recording-preview` 一起存入本地已忽略的 `.env`，用 `node --env-file=.env server.mjs` 启动。该文件含密钥，请限制为当前用户可读写。
+
+试用版默认一册示例绘本《小熊的红风筝》。录音者明确授权后，百炼处理中文样本并创建音色，服务端随后生成示例书的四页英文。云端照片导入使用 Gemini 识别英文，用户核对后保存。删除声音会尝试同时撤销百炼音色并清除朗读缓存。配置持久化卷后，生成结果和音色关联可以跨容器重建保留。默认临时目录中的内容可能随容器重建丢失。

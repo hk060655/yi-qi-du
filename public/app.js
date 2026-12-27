@@ -1,4 +1,5 @@
 import { base64, prepareSample, readVoice, storeVoice } from "./recording.js";
+import { initBookImport } from "./book-import.js";
 
 const byId = (id) => document.getElementById(id);
 const storyPlayer = byId("story-player");
@@ -10,11 +11,16 @@ const fileControl = byId("audio-file");
 const canRecord = Boolean(navigator.mediaDevices?.getUserMedia && window.MediaRecorder);
 
 let books = [];
+let demoBooks = [];
+let importedBooks = [];
 let currentBook = null;
 let pageIndex = 0;
 let familyVoice = null;
 let preferFamily = true;
 let engineState = "unknown";
+let localNarration = false;
+let cloudTrial = false;
+let preparation = null;
 let secureRecordingUrl = null;
 let toastTimer;
 let generation = null;
@@ -28,9 +34,11 @@ let recorderBusy = false;
 let draft = null;
 let draftUrl = null;
 
-const coverPath = (book, index) => `/art/${book.id}-${index + 1}.webp`;
+const coverPath = (book, index) => book.imported
+  ? `/api/private-books/${book.id}/${index + 1}.jpg`
+  : `/art/${book.id}-${index + 1}.webp`;
 const isRecordingPreview = () => engineState === "recording-preview";
-const selectedVoice = () => preferFamily && (engineState === "ready" || engineState === "starting")
+const selectedVoice = () => preferFamily && (!cloudTrial || familyVoice?.cloudConsent) && (engineState === "ready" || engineState === "starting")
   ? familyVoice : null;
 
 function setToast(message) {
@@ -78,6 +86,86 @@ function clearAudioCache() {
   audioCache.clear();
 }
 
+function newVoiceId() {
+  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function setPreparation(message = "") {
+  const status = byId("preparation-status");
+  status.hidden = !message;
+  status.textContent = message;
+}
+
+function cancelPreparation() {
+  preparation?.abort();
+  preparation = null;
+  setPreparation();
+}
+
+async function voiceReference(voice) {
+  return { transcript:voice.transcript, sample:await base64(voice.blob), consent:true, cloudConsent:voice.cloudConsent === true };
+}
+
+async function prepareVoice() {
+  if (!familyVoice || !localNarration || (cloudTrial && !familyVoice.cloudConsent) || !["ready","starting"].includes(engineState)) return;
+  cancelPreparation();
+  const voice = familyVoice;
+  const controller = new AbortController();
+  preparation = controller;
+  const { signal } = controller;
+  setPreparation("正在后台准备家人朗读…");
+  try {
+    let progress;
+    if (cloudTrial) {
+      const existing = await fetch(`/api/narration/voice/${voice.id}`, { signal, cache:"no-store" });
+      if (existing.ok) {
+        const state = await existing.json();
+        if (state.total) progress = state;
+      }
+    }
+    if (!progress) {
+      const body = JSON.stringify({ voiceId:voice.id, ...await voiceReference(voice) });
+      let response;
+      for (let attempt = 0; attempt < 15; attempt++) {
+        response = await fetch("/api/narration/prepare", {
+          method:"POST", headers:{ "content-type":"application/json" }, body, signal
+        });
+        if (response.status !== 503) break;
+        await new Promise((resolve) => setTimeout(resolve, 1700));
+      }
+      if (!response.ok) throw new Error("准备朗读失败");
+      progress = await response.json();
+    }
+    while (!signal.aborted) {
+      const { ready, total, pending } = progress;
+      if (ready === total) {
+        setPreparation(`家人朗读已准备好 · ${ready} 页`);
+        break;
+      }
+      if (!pending) {
+        setPreparation(`${ready} / ${total} 页已准备。剩余页点播放可重试。`);
+        break;
+      }
+      setPreparation(`正在后台准备家人朗读 · ${ready} / ${total} 页`);
+      await new Promise((resolve) => setTimeout(resolve, 1600));
+      const status = await fetch(`/api/narration/voice/${voice.id}`, { signal, cache:"no-store" });
+      if (!status.ok) throw new Error("无法读取准备进度");
+      progress = await status.json();
+    }
+  } catch {
+    if (!signal.aborted) setPreparation("暂时无法读取后台准备进度。点播放仍可继续准备当前页。");
+  } finally {
+    if (preparation === controller) preparation = null;
+  }
+}
+
+async function forgetCachedVoice(voice) {
+  if (!localNarration || !voice || (cloudTrial && !voice.cloudConsent) || !/^[a-f0-9]{32}$/.test(voice.id)) return;
+  const response = await fetch(`/api/narration/voice/${voice.id}`, { method:"DELETE" });
+  if (!response.ok) throw new Error("无法删除已生成的朗读。");
+}
+
 function applyVoice() {
   const voice = selectedVoice();
   byId("voice-nav-label").textContent = familyVoice ? `${familyVoice.role}的声音` : "家人声音";
@@ -86,7 +174,8 @@ function applyVoice() {
     ? `已录好${voice.role}的声音。选一本绘本，开始共读。`
     : "长辈录一段中文，孩子就能听英文绘本。";
   byId("shelf-note").textContent = voice ? "英文原文，逐页播放。" : "点开一本，就能试听英文朗读。";
-  byId("voice-choice-label").textContent = voice ? `${voice.role} · AI 朗读` : "示例朗读";
+  byId("voice-choice-label").textContent = voice ? `${voice.role} · AI 朗读`
+    : currentBook?.imported ? "家人声音" : "示例朗读";
   if (isRecordingPreview()) {
     byId("hero-title").textContent = "录下家人的声音";
     byId("hero-note").textContent = familyVoice
@@ -102,7 +191,7 @@ function makeBookCard(book) {
   const button = document.createElement("button");
   button.type = "button";
   button.className = "book-card";
-  button.setAttribute("aria-label", `打开《${book.subtitle}》`);
+  button.setAttribute("aria-label", `打开《${book.imported ? book.title : book.subtitle}》`);
   const cover = document.createElement("img");
   cover.className = "cover";
   cover.src = coverPath(book, 0);
@@ -128,6 +217,11 @@ function makeBookCard(book) {
   return button;
 }
 
+function renderShelf() {
+  books = [...importedBooks, ...demoBooks];
+  byId("books").replaceChildren(...books.map(makeBookCard));
+}
+
 function showShelf({ updateLocation = true, focus = true } = {}) {
   const lastBook = currentBook;
   stopPlayback();
@@ -151,6 +245,8 @@ function showBook(book, index, route = "replace") {
   byId("shelf-view").hidden = true;
   byId("reader").hidden = false;
   byId("reader-title").textContent = book.title;
+  byId("reader-sheet").classList.toggle("imported-book", book.imported === true);
+  byId("delete-imported-book").hidden = !book.imported;
   byId("page-count").textContent = `${index + 1} / ${book.pages.length} 页`;
   byId("page-art").src = coverPath(book, index);
   byId("page-art").alt = page.alt;
@@ -202,6 +298,22 @@ async function checkEngine() {
     const response = await fetch("/api/status", { cache: "no-store" });
     const status = response.ok ? await response.json() : {};
     engineState = status.voice ?? "unavailable";
+    localNarration = status.narrationCache === true;
+    cloudTrial = status.cloudTrial === true;
+    if (cloudTrial) {
+      byId("saved-voice-purpose").textContent = "用这段录音生成云端 AI 朗读。";
+      byId("voice-privacy-note").textContent = "录音保存在此浏览器，并会发给阿里云百炼创建音色。服务器缓存生成的朗读，可在这里删除。";
+      byId("voice-consent-text").textContent = "我是录音本人，我同意由阿里云百炼处理这段录音，创建音色并生成绘本朗读。";
+      configureBookImportForCloud();
+    }
+    if (status.bookImport) {
+      byId("open-book-import").hidden = false;
+      const library = await fetch("/api/private-books").catch(() => null);
+      if (library?.ok) {
+        importedBooks = await library.json();
+        renderShelf();
+      }
+    }
     if (isRecordingPreview()) {
       byId("saved-voice-purpose").textContent = "这段录音保存在当前浏览器。";
       byId("voice-privacy-note").textContent = "录音保存在当前浏览器，由你随时删除。绘本使用示例声音。";
@@ -229,6 +341,18 @@ async function playPage() {
   const voice = selectedVoice();
   const book = currentBook;
   const index = pageIndex;
+  if (book.imported) {
+    if (!book.pages[index].text) {
+      setPlayStatus("这一页没有要朗读的文字。");
+      return;
+    }
+    if (!voice) {
+      if (!familyVoice || (cloudTrial && !familyVoice.cloudConsent)) openVoiceDialog();
+      else setPlayStatus(engineState === "ready" ? "请在声音设置中切换到家人朗读。"
+        : "这台 Mac 的语音引擎尚未就绪。");
+      return;
+    }
+  }
   const key = `${voice?.id ?? "demo"}:${book.id}:${index}`;
   setPlayStatus();
   if (playbackKey !== key) {
@@ -238,16 +362,18 @@ async function playPage() {
       const request = new AbortController();
       generation = request;
       setPlayerState("loading");
-      setPlayStatus(`正在用${voice.role}的声音生成英文朗读，第一次可能需要稍等。`);
+      setPlayStatus("正在准备这一页的朗读…");
       try {
-        const response = await fetch("/api/narrate", {
+        const payload = { book:book.id, page:index, voiceId:voice.id };
+        const generate = (body) => fetch("/api/narrate", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            book: book.id, page: index, transcript: voice.transcript, sample: await base64(voice.blob), consent: true
-          }),
+          body: JSON.stringify(body),
           signal: request.signal
         });
+        let response = localNarration ? await generate(payload)
+          : await generate({ ...payload, ...await voiceReference(voice) });
+        if (response.status === 409) response = await generate({ ...payload, ...await voiceReference(voice) });
         if (!response.ok) {
           const detail = await response.json().catch(() => ({}));
           throw new Error(detail.error || "这页暂时无法生成，请再点一次播放。");
@@ -284,7 +410,12 @@ async function playPage() {
 function refreshDialog() {
   byId("saved-voice").hidden = !familyVoice;
   byId("saved-label").textContent = familyVoice ? `已保存${familyVoice.role}的声音` : "";
-  byId("use-demo").hidden = !familyVoice || isRecordingPreview();
+  byId("use-demo").hidden = !familyVoice || isRecordingPreview() || (cloudTrial && !familyVoice.cloudConsent);
+  if (cloudTrial && familyVoice && !familyVoice.cloudConsent) {
+    byId("saved-voice-purpose").textContent = "这段录音仅保存在浏览器。重新录制并授权后可用来生成朗读。";
+  } else if (cloudTrial) {
+    byId("saved-voice-purpose").textContent = "用这段录音生成云端 AI 朗读。";
+  }
   byId("use-demo").textContent = preferFamily ? "切换到示例朗读" : `用${familyVoice?.role ?? "家人"}的声音朗读`;
 }
 
@@ -304,7 +435,8 @@ function refreshRecordControls() {
     : draft ? "重新录音" : "开始录音";
   fileControl.disabled = active || recorderBusy;
   const needsTranscript = draft?.imported && byId("transcript").value.trim().length < 4;
-  byId("save-voice").disabled = !draft || recorderBusy || active || needsTranscript || !byId("consent").checked;
+  byId("save-voice").disabled = !draft || recorderBusy || active || needsTranscript ||
+    (cloudTrial && draft.duration < 10) || !byId("consent").checked;
 }
 
 function clearDraft() {
@@ -329,7 +461,7 @@ function openVoiceDialog() {
   refreshRecordControls();
   byId("recording-setup").hidden = true;
   recordStatus(canRecord
-    ? "建议录 6–20 秒。"
+    ? (cloudTrial ? "请录 10–20 秒。" : "建议录 6–20 秒。")
     : "在手机上使用 HTTPS 试用链接即可直接录音。");
   dialog.showModal();
 }
@@ -347,7 +479,8 @@ async function acceptSample(blob, imported, sequence) {
     samplePlayer.hidden = false;
     byId("transcript-field").hidden = !imported;
     if (imported) byId("transcript").value = sampleText;
-    recordStatus(`已录好 ${Math.round(sample.duration)} 秒，可以先试听。`);
+    recordStatus(cloudTrial && sample.duration < 10 ? "请录满 10 秒后再保存。"
+      : `已录好 ${Math.round(sample.duration)} 秒，可以先试听。`);
   } catch (error) {
     if (sequence === recorderSequence && dialog.open) recordStatus(error.message, true);
   } finally {
@@ -448,10 +581,11 @@ byId("save-voice").addEventListener("click", async () => {
   const sequence = recorderSequence;
   const transcript = draft.imported ? byId("transcript").value.trim() : sampleText;
   const voice = {
-    id: globalThis.crypto.randomUUID?.() ?? String(Date.now()),
+    id: newVoiceId(),
     role: byId("voice-role").value,
     blob: draft.blob,
-    transcript
+    transcript,
+    cloudConsent: cloudTrial && byId("consent").checked
   };
   byId("save-voice").disabled = true;
   let persisted = true;
@@ -462,17 +596,23 @@ byId("save-voice").addEventListener("click", async () => {
   }
   stopPlayback();
   clearAudioCache();
+  const previous = familyVoice;
+  cancelPreparation();
   familyVoice = voice;
   preferFamily = true;
   if (dialog.open && sequence === recorderSequence) dialog.close();
   else if (dialog.open) refreshDialog();
   applyVoice();
   setToast(persisted ? `已保存${voice.role}的声音` : "声音已保存到本次会话");
+  void forgetCachedVoice(previous).catch(() => setToast("新声音已保存。旧声音的朗读缓存暂未清除。"));
+  void prepareVoice();
 });
 
 byId("remove-voice").addEventListener("click", async () => {
-  if (!familyVoice || !window.confirm("删除保存在这个浏览器里的录音？")) return;
+  if (!familyVoice || !window.confirm(cloudTrial ? "删除录音、百炼音色和已生成的朗读？" : "删除录音和 Mac 上已生成的朗读？")) return;
+  cancelPreparation();
   try {
+    await forgetCachedVoice(familyVoice);
     await storeVoice(null);
   } catch {
     recordStatus("无法删除保存的录音，请重试。", true);
@@ -499,6 +639,28 @@ byId("start-record").addEventListener("click", recordOrStop);
 byId("consent").addEventListener("change", refreshRecordControls);
 byId("transcript").addEventListener("input", refreshRecordControls);
 byId("play-page").addEventListener("click", playPage);
+const configureBookImportForCloud = initBookImport((book) => {
+  importedBooks.unshift(book);
+  renderShelf();
+  showBook(book, 0, "push");
+  setToast("绘本已保存到书架。");
+  void prepareVoice();
+});
+byId("delete-imported-book").addEventListener("click", async () => {
+  const book = currentBook;
+  if (!book?.imported || !window.confirm(`从书架删除《${book.title}》？`)) return;
+  try {
+    const response = await fetch(`/api/private-books/${book.id}`, { method: "DELETE" });
+    if (!response.ok) throw new Error("删除失败");
+    importedBooks = importedBooks.filter((entry) => entry.id !== book.id);
+    if (currentBook === book) showShelf({ focus: false });
+    clearAudioCache();
+    renderShelf();
+    void prepareVoice();
+  } catch {
+    setToast("暂时无法删除这本绘本，请重试。");
+  }
+});
 byId("back-to-shelf").addEventListener("click", () => showShelf());
 byId("home-link").addEventListener("click", (event) => {
   event.preventDefault();
@@ -523,17 +685,24 @@ window.addEventListener("popstate", readRoute);
 
 const loadBooks = fetch("/books.json").then(async (response) => {
   if (!response.ok) throw new Error("Books could not be loaded");
-  books = await response.json();
-  byId("books").replaceChildren(...books.map(makeBookCard));
-  readRoute();
+  demoBooks = await response.json();
+  renderShelf();
 }).catch(() => { byId("shelf-error").hidden = false; });
 
 await Promise.allSettled([
   loadBooks,
   checkEngine(),
-  readVoice().then((savedVoice) => { familyVoice = savedVoice; })
+  readVoice().then(async (savedVoice) => {
+    if (savedVoice && !/^[a-f0-9]{32}$/.test(savedVoice.id)) {
+      savedVoice.id = newVoiceId();
+      await storeVoice(savedVoice).catch(() => {});
+    }
+    familyVoice = savedVoice;
+  })
 ]);
+readRoute();
 applyVoice();
+void prepareVoice();
 if (location.hash === "#record" && canRecord) {
   history.replaceState(null, "", location.pathname);
   openVoiceDialog();

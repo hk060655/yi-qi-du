@@ -114,6 +114,13 @@ blockquote { margin: 15px 0; padding: 13px 15px; border-left: 3px solid #9d88db;
 .recording-setup { margin-top: 11px; padding: 12px 14px; border-radius: 11px; background: var(--lilac); }
 .recording-setup p { margin-bottom: 9px; color: var(--muted); font-size: .91rem; line-height: 1.55; }
 .recording-setup .button { color: var(--strong); }
+.shelf-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+#book-import-dialog .field input { width: 100%; min-height: 43px; border: 1px solid #d9d1e6; border-radius: 10px; background: var(--paper); color: var(--ink); padding: 10px 12px; font-size: 1rem; }
+#book-import-dialog .upload-button { margin-top: 12px; }
+.import-pager, .import-order { display: flex; justify-content: space-between; align-items: center; gap: 5px; margin-top: 10px; }
+#import-page-image { max-height: 170px; object-fit: contain; background: #f5f2fa; border-radius: 10px; margin-top: 9px; }
+.sheet.imported-book .page-art { object-fit: contain; background: #f5f2fa; }
+#preparation-status { margin: -5px 0 14px; }
 #sample-player { width: 100%; margin-top: 12px; height: 49px; }
 .field { display: grid; font-size: .91rem; font-weight: 650; gap: 6px; margin-top: 15px; }
 .field select, .field textarea { min-width: 0; width: 100%; border: 1px solid #d9d1e6; border-radius: 10px; background: var(--paper); color: var(--ink); padding: 10px 12px; font-size: 1rem; font-weight: 450; }
