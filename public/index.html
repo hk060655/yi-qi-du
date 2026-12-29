@@ -165,7 +165,7 @@
       <p class="dialog-intro">请长辈本人找个安静的地方，慢慢念下面这段中文。</p>
       <blockquote id="sample-text">你好呀，今天我们一起读一本书。你看，窗外有风，树叶轻轻地摇。等我把书翻开，我们就出发吧。</blockquote>
       <div class="recorder-actions">
-        <button class="button primary record-button" id="start-record" type="button">
+        <button class="button primary record-button" id="start-record" type="button" aria-describedby="record-status">
           <svg class="icon" aria-hidden="true"><use id="record-icon" href="#mic"></use></svg><span id="record-label">开始录音</span>
         </button>
         <label class="button outline upload-button" for="audio-file">
@@ -194,7 +194,8 @@
         <span id="voice-consent-text">我是录音本人，我同意用这段声音生成绘本朗读。</span>
       </label>
       <p class="privacy-note" id="voice-privacy-note">录音保存在当前浏览器。保存后，Mac 会在后台生成书架里的朗读并把音频缓存在本机。</p>
-      <button class="button primary save-button" id="save-voice" type="button" disabled>保存声音</button>
+      <p class="record-hint" id="save-voice-hint">录好并勾选同意后即可保存。</p>
+      <button class="button primary save-button" id="save-voice" type="button" aria-describedby="save-voice-hint" disabled>保存声音</button>
       <button class="button bare demo-button" id="use-demo" type="button" hidden>切换到示例朗读</button>
     </div>
   </dialog>

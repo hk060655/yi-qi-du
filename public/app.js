@@ -30,9 +30,11 @@ let playThrough = false;
 const audioCache = new Map();
 
 let recording = null;
+let microphone = null;
 let recordingTimer;
+let recordingDeadline;
 let recorderSequence = 0;
-let recorderBusy = false;
+let recorderPhase = "idle";
 let draft = null;
 let draftUrl = null;
 
@@ -435,17 +437,30 @@ function recordStatus(message, error = false) {
 }
 
 function refreshRecordControls() {
-  const active = Boolean(recording);
-  recordControl.disabled = (!canRecord && !secureRecordingUrl) || (recorderBusy && !active);
+  const active = recorderPhase === "recording";
+  const waiting = recorderPhase === "permission";
+  const busy = ["stopping", "processing", "saving"].includes(recorderPhase);
+  recordControl.disabled = (!canRecord && !secureRecordingUrl) || busy;
   recordControl.dataset.recording = String(active);
   byId("record-icon").setAttribute("href", active ? "#stop" : "#mic");
   byId("record-label").textContent = active ? "结束录音"
-    : secureRecordingUrl ? "开启网页录音"
+    : waiting ? "取消请求"
+    : !canRecord && secureRecordingUrl ? "开启网页录音"
     : draft ? "重新录音" : "开始录音";
-  fileControl.disabled = active || recorderBusy;
+  fileControl.disabled = active || busy;
   const needsTranscript = draft?.imported && byId("transcript").value.trim().length < 4;
-  byId("save-voice").disabled = !draft || recorderBusy || active || needsTranscript ||
-    (cloudTrial && draft.duration < 10) || !byId("consent").checked;
+  const tooShort = cloudTrial && draft?.duration < 10;
+  const consent = byId("consent").checked;
+  const canSave = draft && recorderPhase === "idle" && !needsTranscript && !tooShort && consent;
+  byId("save-voice").disabled = !canSave;
+  byId("save-voice-hint").textContent = recorderPhase === "saving" ? "正在保存声音…"
+    : active ? "念完后点「结束录音」，再保存。"
+    : waiting ? "请先允许浏览器使用麦克风。"
+    : busy ? "正在处理录音，请稍等。"
+    : tooShort ? "请重新录一段至少 10 秒的声音。"
+    : !draft ? "先录一段声音，录完后才能保存。"
+    : needsTranscript ? "请填写这段录音里实际说的中文。"
+    : !consent ? "请由录音本人勾选同意，再保存。" : "录音已准备好，可以保存。";
 }
 
 function clearDraft() {
@@ -471,12 +486,37 @@ function openVoiceDialog() {
   byId("recording-setup").hidden = true;
   recordStatus(canRecord
     ? (cloudTrial ? "请录 10–20 秒。" : "建议录 6–20 秒。")
-    : "在手机上使用 HTTPS 试用链接即可直接录音。");
+    : secureRecordingUrl ? "请打开 HTTPS 网页录音。"
+    : "这个浏览器无法直接录音。请用 Chrome 或 Safari 打开本页，或导入录音。", !canRecord && !secureRecordingUrl);
   dialog.showModal();
 }
 
+function releaseMicrophone(stream) {
+  for (const track of stream?.getTracks() ?? []) track.stop();
+  if (microphone === stream) microphone = null;
+}
+
+function resetRecorder(message, error = false) {
+  ++recorderSequence;
+  clearInterval(recordingTimer);
+  clearTimeout(recordingDeadline);
+  const active = recording;
+  recording = null;
+  recorderPhase = "idle";
+  if (active?.state === "recording") {
+    try { active.stop(); } catch { /* The microphone is released below. */ }
+  }
+  releaseMicrophone(microphone);
+  refreshRecordControls();
+  if (message) recordStatus(message, error);
+}
+
 async function acceptSample(blob, imported, sequence) {
-  recorderBusy = true;
+  clearTimeout(recordingDeadline);
+  recorderPhase = "processing";
+  recordingDeadline = window.setTimeout(() => {
+    resetRecorder("这段录音处理时间太长，请重新录制或导入录音。", true);
+  }, 15000);
   refreshRecordControls();
   recordStatus("正在准备录音…");
   try {
@@ -494,18 +534,55 @@ async function acceptSample(blob, imported, sequence) {
     if (sequence === recorderSequence && dialog.open) recordStatus(error.message, true);
   } finally {
     if (sequence === recorderSequence) {
-      recorderBusy = false;
+      clearTimeout(recordingDeadline);
+      recorderPhase = "idle";
       refreshRecordControls();
     }
   }
 }
 
-async function recordOrStop() {
-  if (recording) {
+function finishRecording() {
+  if (recorderPhase !== "recording") return;
+  clearInterval(recordingTimer);
+  recorderPhase = "stopping";
+  recordingDeadline = window.setTimeout(() => {
+    resetRecorder("浏览器没有返回录音，请再录一次，或导入录音。", true);
+  }, 8000);
+  recordStatus("正在结束录音…");
+  refreshRecordControls();
+  try {
     if (recording.state === "recording") recording.stop();
+  } catch {
+    resetRecorder("没能结束这段录音，请再录一次。", true);
+  }
+}
+
+function startMicrophoneRecorder(stream, handlers) {
+  const types = ["audio/webm;codecs=opus", "audio/mp4", "audio/ogg;codecs=opus"];
+  let error;
+  for (const mimeType of [null, ...types.filter((type) => MediaRecorder.isTypeSupported?.(type))]) {
+    try {
+      const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+      Object.assign(recorder, handlers);
+      recorder.start();
+      return recorder;
+    } catch (failure) {
+      error = failure;
+    }
+  }
+  throw error;
+}
+
+async function recordOrStop() {
+  if (recorderPhase === "recording") {
+    finishRecording();
     return;
   }
-  if (recorderBusy) return;
+  if (recorderPhase === "permission") {
+    resetRecorder("已取消麦克风请求，可以重新录音或导入录音。");
+    return;
+  }
+  if (recorderPhase !== "idle") return;
   if (!canRecord) {
     if (secureRecordingUrl) {
       byId("recording-setup").hidden = false;
@@ -517,63 +594,58 @@ async function recordOrStop() {
   let stream;
   const chunks = [];
   clearDraft();
-  recorderBusy = true;
+  recorderPhase = "permission";
+  recordStatus("正在等待麦克风权限。如果浏览器弹出提示，请点「允许」。");
+  recordingDeadline = window.setTimeout(() => {
+    resetRecorder("没收到麦克风授权。请检查浏览器的麦克风权限，再点「开始录音」；也可以用 Chrome 打开本页。", true);
+  }, 15000);
   refreshRecordControls();
   try {
-    stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1 }, video: false });
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
     if (sequence !== recorderSequence || !dialog.open) {
-      for (const track of stream.getTracks()) track.stop();
+      releaseMicrophone(stream);
       return;
     }
-    const types = ["audio/mp4;codecs=mp4a.40.2", "audio/mp4", "audio/webm;codecs=opus"];
-    const mimeType = types.find((type) => MediaRecorder.isTypeSupported(type));
-    const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : {});
-    recorder.ondataavailable = (event) => { if (event.data.size) chunks.push(event.data); };
-    recorder.onstop = () => {
-      for (const track of stream.getTracks()) track.stop();
-      if (sequence !== recorderSequence) return;
-      clearInterval(recordingTimer);
-      recording = null;
-      void acceptSample(new Blob(chunks, { type: recorder.mimeType }), false, sequence);
-    };
-    recorder.onerror = () => {
-      if (sequence !== recorderSequence) return;
-      ++recorderSequence;
-      clearInterval(recordingTimer);
-      recording = null;
-      recorderBusy = false;
-      for (const track of stream.getTracks()) track.stop();
-      refreshRecordControls();
-      recordStatus("录音中断，请再点一次「开始录音」。", true);
-    };
-    recorder.start();
+    clearTimeout(recordingDeadline);
+    microphone = stream;
+    const recorder = startMicrophoneRecorder(stream, {
+      ondataavailable(event) { if (event.data.size) chunks.push(event.data); },
+      onstop() {
+        releaseMicrophone(stream);
+        if (sequence !== recorderSequence) return;
+        clearInterval(recordingTimer);
+        recording = null;
+        if (!chunks.length) {
+          resetRecorder("这次没有录到声音，请检查麦克风后重试。", true);
+          return;
+        }
+        void acceptSample(new Blob(chunks, { type: recorder.mimeType || chunks[0].type }), false, sequence);
+      },
+      onerror() {
+        if (sequence === recorderSequence) resetRecorder("录音中断，请再点一次「开始录音」。", true);
+      }
+    });
     recording = recorder;
+    recorderPhase = "recording";
     refreshRecordControls();
     const started = performance.now();
     const update = () => {
       const seconds = Math.floor((performance.now() - started) / 1000);
       recordStatus(`正在录音  0:${String(seconds).padStart(2, "0")}`);
-      if (seconds >= 30 && recorder.state === "recording") recorder.stop();
+      if (seconds >= 30) finishRecording();
     };
     update();
     recordingTimer = window.setInterval(update, 200);
   } catch (error) {
-    if (stream) for (const track of stream.getTracks()) track.stop();
     if (sequence !== recorderSequence) return;
-    recorderBusy = false;
-    refreshRecordControls();
-    recordStatus(error.name === "NotAllowedError"
-      ? "请在浏览器的网站设置中允许麦克风，然后再试。"
-      : "麦克风暂时无法使用，请用 Safari 或 Chrome 重新打开。", true);
+    resetRecorder(error.name === "NotAllowedError"
+      ? "麦克风权限被拒绝。请在浏览器的网站设置中允许麦克风，再试一次。"
+      : "麦克风暂时无法使用。请关闭其他正在录音的应用，或用 Chrome、Safari 打开本页。", true);
   }
 }
 
 dialog.addEventListener("close", () => {
-  ++recorderSequence;
-  clearInterval(recordingTimer);
-  if (recording?.state === "recording") recording.stop();
-  recording = null;
-  recorderBusy = false;
+  resetRecorder();
   clearDraft();
   applyVoice();
 });
@@ -581,6 +653,7 @@ dialog.addEventListener("close", () => {
 fileControl.addEventListener("change", (event) => {
   const file = event.target.files[0];
   if (!file) return;
+  if (recorderPhase === "permission") resetRecorder();
   clearDraft();
   void acceptSample(file, true, ++recorderSequence);
 });
@@ -596,7 +669,8 @@ byId("save-voice").addEventListener("click", async () => {
     transcript,
     cloudConsent: cloudTrial && byId("consent").checked
   };
-  byId("save-voice").disabled = true;
+  recorderPhase = "saving";
+  refreshRecordControls();
   let persisted = true;
   try {
     await storeVoice(voice);
