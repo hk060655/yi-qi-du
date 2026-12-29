@@ -183,7 +183,7 @@ function applyVoice() {
   const voice = selectedVoice();
   const imported = Boolean(currentBook?.imported);
   const needsRecording = imported && !hasFamilyRecording();
-  byId("voice-nav-label").textContent = familyVoice ? `${familyVoice.role}的声音` : "家人声音";
+  byId("voice-nav-label").textContent = familyVoice ? `${familyVoice.role}的声音` : "录家人声音";
   byId("hero-action-label").textContent = familyVoice ? "管理家人声音" : "录家人声音";
   if (!bookImportAvailable) {
     byId("hero-note").textContent = voice
@@ -324,7 +324,7 @@ async function checkEngine() {
       byId("hero-note").textContent = "选几张英文书页照片，核对识别的原文，再用家人的声音朗读。";
       byId("hero-upload").hidden = false;
       byId("hero-demo").hidden = false;
-      byId("hero-record").hidden = true;
+      byId("hero-record").classList.replace("primary", "outline");
       byId("open-book-import").hidden = false;
       const library = await fetch("/api/private-books").catch(() => null);
       if (library?.ok) {

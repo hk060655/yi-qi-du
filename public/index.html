@@ -30,7 +30,7 @@
         一起读
       </a>
       <button class="button voice-nav" id="voice-nav" type="button">
-        <svg class="icon" aria-hidden="true"><use href="#mic"></use></svg><span id="voice-nav-label">家人声音</span>
+        <svg class="icon" aria-hidden="true"><use href="#mic"></use></svg><span id="voice-nav-label">录家人声音</span>
       </button>
     </div>
   </header>
@@ -42,14 +42,16 @@
           <h1 id="hero-title">用家人的声音<br>读英文绘本</h1>
           <p id="hero-note">长辈录一段中文，孩子就能听英文绘本。</p>
           <div class="hero-actions">
-            <button class="button primary hero-action" id="hero-upload" type="button" hidden>
+            <button class="button primary hero-action" id="hero-upload" type="button" aria-haspopup="dialog" hidden>
               <svg class="icon" aria-hidden="true"><use href="#upload"></use></svg>上传绘本
             </button>
-            <button class="button outline hero-demo" id="hero-demo" type="button" hidden disabled>先听一本示例</button>
-            <button class="button primary hero-action" id="hero-record" type="button">
+            <button class="button primary hero-action" id="hero-record" type="button" aria-haspopup="dialog">
               <svg class="icon" aria-hidden="true"><use href="#mic"></use></svg><span id="hero-action-label">录家人声音</span>
             </button>
           </div>
+          <button class="button bare hero-demo" id="hero-demo" type="button" hidden disabled>
+            <svg class="icon" aria-hidden="true"><use href="#play"></use></svg>先听一本示例
+          </button>
         </div>
         <img class="hero-art" src="/art/hero.webp" alt="奶奶和孩子坐在窗边，一起看一本打开的绘本。" width="1050" height="700" fetchpriority="high">
       </section>
