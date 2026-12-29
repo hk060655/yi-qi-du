@@ -41,9 +41,15 @@
         <div class="hero-copy">
           <h1 id="hero-title">用家人的声音<br>读英文绘本</h1>
           <p id="hero-note">长辈录一段中文，孩子就能听英文绘本。</p>
-          <button class="button primary hero-action" id="hero-record" type="button">
-            <svg class="icon" aria-hidden="true"><use href="#mic"></use></svg><span id="hero-action-label">录家人声音</span>
-          </button>
+          <div class="hero-actions">
+            <button class="button primary hero-action" id="hero-upload" type="button" hidden>
+              <svg class="icon" aria-hidden="true"><use href="#upload"></use></svg>上传绘本
+            </button>
+            <button class="button outline hero-demo" id="hero-demo" type="button" hidden disabled>先听一本示例</button>
+            <button class="button primary hero-action" id="hero-record" type="button">
+              <svg class="icon" aria-hidden="true"><use href="#mic"></use></svg><span id="hero-action-label">录家人声音</span>
+            </button>
+          </div>
         </div>
         <img class="hero-art" src="/art/hero.webp" alt="奶奶和孩子坐在窗边，一起看一本打开的绘本。" width="1050" height="700" fetchpriority="high">
       </section>
@@ -54,7 +60,7 @@
           <div class="shelf-actions">
             <p id="shelf-note">点开一本，就能试听英文朗读。</p>
             <button class="button outline" id="open-book-import" type="button" hidden>
-              <svg class="icon" aria-hidden="true"><use href="#upload"></use></svg>导入绘本
+              <svg class="icon" aria-hidden="true"><use href="#upload"></use></svg>上传绘本
             </button>
           </div>
         </div>
@@ -85,6 +91,9 @@
       <div class="reader-dock">
         <div class="reader-dock-inner">
           <div class="playback">
+            <button class="button primary play-button" id="reader-record" type="button" aria-haspopup="dialog" hidden>
+              <svg class="icon" aria-hidden="true"><use href="#mic"></use></svg>录家人声音，开始朗读
+            </button>
             <button class="button primary play-button" id="play-page" type="button">
               <svg class="icon" aria-hidden="true"><use id="play-icon" href="#play"></use></svg><span id="play-label">播放本页</span>
             </button>
@@ -110,21 +119,21 @@
   <dialog id="book-import-dialog" aria-labelledby="book-import-heading">
     <div class="dialog-content">
       <div class="dialog-header">
-        <h2 id="book-import-heading">导入自己的绘本</h2>
+        <h2 id="book-import-heading">上传绘本</h2>
         <button class="button close-button" id="close-book-import" type="button" aria-label="关闭绘本导入">
           <svg class="icon" aria-hidden="true"><use href="#close"></use></svg>
         </button>
       </div>
       <p class="dialog-intro" id="import-book-intro">选书页照片或 PDF，Mac 会识别每页英文。书页保存在这台 Mac。</p>
-      <label class="field">
-        <span>书名</span>
-        <input id="import-book-title" maxlength="100" placeholder="输入绘本书名">
-      </label>
-      <label class="button outline upload-button" for="import-book-files">
+      <label class="button primary upload-button" id="import-book-picker" for="import-book-files">
         <svg class="icon" aria-hidden="true"><use href="#upload"></use></svg><span id="import-book-file-label">选照片或 PDF</span>
         <input id="import-book-files" type="file" accept="image/*,.heic,.heif,application/pdf,.pdf" multiple>
       </label>
       <p class="record-hint" id="import-book-status" role="status"></p>
+      <label class="field" id="import-title-field" hidden>
+        <span>书名</span>
+        <input id="import-book-title" maxlength="100" placeholder="输入绘本书名">
+      </label>
       <section id="import-page-review" hidden>
         <div class="import-pager">
           <button class="button outline" id="import-back" type="button">上一页</button>
@@ -142,7 +151,7 @@
           <button class="button bare" id="import-remove-page" type="button">移除本页</button>
         </div>
       </section>
-      <button class="button primary save-button" id="save-import-book" type="button" disabled>保存绘本</button>
+      <button class="button primary save-button" id="save-import-book" type="button" hidden disabled>保存绘本</button>
     </div>
   </dialog>
 

@@ -35,7 +35,10 @@ async function request(url, options) {
 export function initBookImport(onSaved) {
   const dialog = byId("book-import-dialog");
   const files = byId("import-book-files");
+  const picker = byId("import-book-picker");
+  const pickerLabel = byId("import-book-file-label");
   const title = byId("import-book-title");
+  const titleField = byId("import-title-field");
   const text = byId("import-page-text");
   const status = byId("import-book-status");
   const save = byId("save-import-book");
@@ -47,6 +50,12 @@ export function initBookImport(onSaved) {
   function show() {
     const page = pages[index];
     byId("import-page-review").hidden = !page;
+    titleField.hidden = !page;
+    title.disabled = busy;
+    save.hidden = !page;
+    picker.classList.toggle("primary", !page);
+    picker.classList.toggle("outline", Boolean(page));
+    pickerLabel.textContent = page ? "继续添加书页" : cloud ? "选书页照片" : "选照片或 PDF";
     files.disabled = busy || pages.length >= maxPages;
     save.disabled = busy || !pages.length || !title.value.trim();
     byId("close-book-import").disabled = busy;
@@ -74,7 +83,7 @@ export function initBookImport(onSaved) {
     show();
   }
 
-  byId("open-book-import").addEventListener("click", () => {
+  function openImport() {
     pages = [];
     index = 0;
     files.value = "";
@@ -82,7 +91,9 @@ export function initBookImport(onSaved) {
     status.textContent = "";
     show();
     dialog.showModal();
-  });
+  }
+  byId("hero-upload").addEventListener("click", openImport);
+  byId("open-book-import").addEventListener("click", openImport);
   byId("close-book-import").addEventListener("click", () => dialog.close());
   dialog.addEventListener("cancel", (event) => { if (busy) event.preventDefault(); });
   title.addEventListener("input", () => { save.disabled = busy || !pages.length || !title.value.trim(); });
@@ -119,7 +130,7 @@ export function initBookImport(onSaved) {
         pages.push(...result.pages);
         if (pdf && !title.value.trim()) title.value = file.name.replace(/\.pdf$/i, "").slice(0, 100);
       }
-      status.textContent = "已导入 " + pages.length + " 页，可以检查英文和页序。";
+      status.textContent = "已识别 " + pages.length + " 页。填好书名，再核对英文和页序。";
     } catch (error) {
       status.textContent = error.message;
     } finally {
@@ -155,7 +166,8 @@ export function initBookImport(onSaved) {
   return () => {
     cloud = true;
     files.accept = "image/jpeg,image/png,image/webp";
-    byId("import-book-intro").textContent = "照片会发送给 Gemini 提取英文。核对并保存后，任何访问本站的人都可以阅读这本书。";
-    byId("import-book-file-label").textContent = "选书页照片";
+    byId("import-book-intro").textContent = "先选照片，一页也可以。照片会交给 Gemini 提取英文，保存后的绘本对所有访客可见。";
+    save.textContent = "保存到公共书架";
+    show();
   };
 }

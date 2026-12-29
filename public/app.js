@@ -21,6 +21,7 @@ let preferFamily = true;
 let engineState = "unknown";
 let localNarration = false;
 let cloudTrial = false;
+let bookImportAvailable = false;
 let preparation = null;
 let secureRecordingUrl = null;
 let toastTimer;
@@ -42,7 +43,8 @@ const coverPath = (book, index) => book.imported
   ? `/api/private-books/${book.id}/${index + 1}.jpg`
   : `/art/${book.id}-${index + 1}.webp`;
 const isRecordingPreview = () => engineState === "recording-preview";
-const selectedVoice = () => preferFamily && (!cloudTrial || familyVoice?.cloudConsent) && (engineState === "ready" || engineState === "starting")
+const hasFamilyRecording = () => Boolean(familyVoice && (!cloudTrial || familyVoice.cloudConsent));
+const selectedVoice = () => preferFamily && hasFamilyRecording() && (engineState === "ready" || engineState === "starting")
   ? familyVoice : null;
 
 function setToast(message) {
@@ -179,12 +181,24 @@ async function forgetCachedVoice(voice) {
 
 function applyVoice() {
   const voice = selectedVoice();
+  const imported = Boolean(currentBook?.imported);
+  const needsRecording = imported && !hasFamilyRecording();
   byId("voice-nav-label").textContent = familyVoice ? `${familyVoice.role}的声音` : "家人声音";
   byId("hero-action-label").textContent = familyVoice ? "管理家人声音" : "录家人声音";
-  byId("hero-note").textContent = voice
-    ? `已录好${voice.role}的声音。选一本绘本，开始共读。`
-    : "长辈录一段中文，孩子就能听英文绘本。";
+  if (!bookImportAvailable) {
+    byId("hero-note").textContent = voice
+      ? `已录好${voice.role}的声音。选一本绘本，开始共读。`
+      : "长辈录一段中文，孩子就能听英文绘本。";
+  }
   byId("shelf-note").textContent = voice ? "英文原文，逐页播放。" : "点开一本，就能试听英文朗读。";
+  byId("reader-record").hidden = !needsRecording;
+  byId("voice-choice").hidden = needsRecording;
+  byId("play-page").hidden = needsRecording;
+  byId("play-book").hidden = needsRecording;
+  byId("play-page").classList.toggle("primary", !imported);
+  byId("play-page").classList.toggle("outline", imported);
+  byId("play-book").classList.toggle("primary", imported);
+  byId("play-book").classList.toggle("outline", !imported);
   byId("voice-choice-label").textContent = voice ? `${voice.role} · AI 朗读`
     : currentBook?.imported ? "家人声音" : "示例朗读";
   if (isRecordingPreview()) {
@@ -298,17 +312,25 @@ async function checkEngine() {
     engineState = status.voice ?? "unavailable";
     localNarration = status.narrationCache === true;
     cloudTrial = status.cloudTrial === true;
+    bookImportAvailable = status.bookImport === true;
     if (cloudTrial) {
       byId("saved-voice-purpose").textContent = "用这段录音生成云端 AI 朗读。";
       byId("voice-privacy-note").textContent = "录音保存在此浏览器，并会发给阿里云百炼创建音色。服务器缓存生成的朗读，可在这里删除。";
       byId("voice-consent-text").textContent = "我是录音本人，我同意由阿里云百炼处理这段录音，创建音色并生成绘本朗读。";
       configureBookImportForCloud();
     }
-    if (status.bookImport) {
+    if (bookImportAvailable) {
+      byId("hero-title").replaceChildren("把家里的绘本", document.createElement("br"), "读给孩子听");
+      byId("hero-note").textContent = "选几张英文书页照片，核对识别的原文，再用家人的声音朗读。";
+      byId("hero-upload").hidden = false;
+      byId("hero-demo").hidden = false;
+      byId("hero-record").hidden = true;
       byId("open-book-import").hidden = false;
       const library = await fetch("/api/private-books").catch(() => null);
       if (library?.ok) {
-        importedBooks = await library.json();
+        const remoteBooks = await library.json();
+        const remoteIds = new Set(remoteBooks.map((book) => book.id));
+        importedBooks = [...importedBooks.filter((book) => !remoteIds.has(book.id)), ...remoteBooks];
         renderShelf();
       }
     }
@@ -714,9 +736,14 @@ byId("use-demo").addEventListener("click", () => {
   dialog.close();
 });
 
-for (const id of ["voice-nav", "hero-record", "voice-choice"]) {
+for (const id of ["voice-nav", "hero-record", "voice-choice", "reader-record"]) {
   byId(id).addEventListener("click", openVoiceDialog);
 }
+byId("hero-demo").addEventListener("click", () => {
+  if (!demoBooks.length) return;
+  showBook(demoBooks[0], 0, "push");
+  void playPage();
+});
 byId("close-voice").addEventListener("click", () => dialog.close());
 byId("start-record").addEventListener("click", recordOrStop);
 byId("consent").addEventListener("change", refreshRecordControls);
@@ -736,6 +763,7 @@ pageSelect.addEventListener("change", () => {
 const configureBookImportForCloud = initBookImport((book) => {
   importedBooks.unshift(book);
   renderShelf();
+  if (hasFamilyRecording()) preferFamily = true;
   showBook(book, 0, "push");
   setToast("绘本已保存到书架。");
   void prepareVoice();
@@ -782,6 +810,7 @@ window.addEventListener("popstate", readRoute);
 const loadBooks = fetch("/books.json").then(async (response) => {
   if (!response.ok) throw new Error("Books could not be loaded");
   demoBooks = await response.json();
+  byId("hero-demo").disabled = !demoBooks.length;
   renderShelf();
 }).catch(() => { byId("shelf-error").hidden = false; });
 
