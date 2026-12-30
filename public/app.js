@@ -36,6 +36,7 @@ let recordingTimer;
 let recordingDeadline;
 let recorderSequence = 0;
 let recorderPhase = "idle";
+let voiceDialogBookId = null;
 let draft = null;
 let draftUrl = null;
 
@@ -57,6 +58,12 @@ function setToast(message) {
 
 function setPlayStatus(message = "") {
   const status = byId("play-status");
+  status.textContent = message;
+  status.hidden = !message;
+}
+
+function setHomeVoiceNext(message = "") {
+  const status = byId("home-voice-next");
   status.textContent = message;
   status.hidden = !message;
 }
@@ -263,6 +270,7 @@ function showShelf({ updateLocation = true, focus = true } = {}) {
 function showBook(book, index, route = "replace", keepSequence = false) {
   const opening = currentBook !== book;
   stopPlayback(keepSequence);
+  setHomeVoiceNext();
   currentBook = book;
   pageIndex = index;
   const page = book.pages[index];
@@ -321,7 +329,8 @@ async function checkEngine() {
     }
     if (bookImportAvailable) {
       byId("hero-title").replaceChildren("把家里的绘本", document.createElement("br"), "读给孩子听");
-      byId("hero-note").textContent = "选几张英文书页照片，核对识别的原文，再用家人的声音朗读。";
+      byId("hero-note").hidden = true;
+      byId("hero-flow").hidden = false;
       byId("hero-upload").hidden = false;
       byId("hero-demo").hidden = false;
       byId("hero-record").classList.replace("primary", "outline");
@@ -499,6 +508,7 @@ function clearDraft() {
 }
 
 function openVoiceDialog() {
+  voiceDialogBookId = currentBook?.id ?? null;
   stopPlayback();
   clearDraft();
   byId("voice-role").value = familyVoice?.role ?? "奶奶";
@@ -683,6 +693,7 @@ fileControl.addEventListener("change", (event) => {
 byId("save-voice").addEventListener("click", async () => {
   if (byId("save-voice").disabled || !draft) return;
   const sequence = recorderSequence;
+  const originBookId = voiceDialogBookId;
   const transcript = draft.imported ? byId("transcript").value.trim() : sampleText;
   const voice = {
     id: newVoiceId(),
@@ -705,10 +716,21 @@ byId("save-voice").addEventListener("click", async () => {
   cancelPreparation();
   familyVoice = voice;
   preferFamily = true;
-  if (dialog.open && sequence === recorderSequence) dialog.close();
+  const savedFromOpenDialog = dialog.open && sequence === recorderSequence;
+  if (savedFromOpenDialog) dialog.close();
   else if (dialog.open) refreshDialog();
   applyVoice();
-  setToast(persisted ? `已保存${voice.role}的声音` : "声音已保存到本次会话");
+  const savedMessage = persisted ? "声音已保存" : "声音已保存到本次会话";
+  setToast(persisted ? `已保存${voice.role}的声音` : savedMessage);
+  if (savedFromOpenDialog && (currentBook?.id ?? null) === originBookId) {
+    if (currentBook && (!currentBook.imported || selectedVoice())) {
+      setPlayStatus(`${savedMessage}。点「播放全书」开始朗读。`);
+      byId("play-book").focus({ preventScroll: true });
+    } else if (!currentBook && bookImportAvailable) {
+      setHomeVoiceNext(`${savedMessage}。下一步，点「上传绘本」。`);
+      byId("hero-upload").focus();
+    }
+  }
   void forgetCachedVoice(previous).catch(() => setToast("新声音已保存。旧声音的朗读缓存暂未清除。"));
   void prepareVoice();
 });
@@ -726,6 +748,7 @@ byId("remove-voice").addEventListener("click", async () => {
   stopPlayback();
   clearAudioCache();
   familyVoice = null;
+  setHomeVoiceNext();
   refreshDialog();
   applyVoice();
 });
@@ -744,6 +767,9 @@ byId("hero-demo").addEventListener("click", () => {
   showBook(demoBooks[0], 0, "push");
   void playPage();
 });
+for (const id of ["hero-upload", "open-book-import"]) {
+  byId(id).addEventListener("click", () => setHomeVoiceNext());
+}
 byId("close-voice").addEventListener("click", () => dialog.close());
 byId("start-record").addEventListener("click", recordOrStop);
 byId("consent").addEventListener("change", refreshRecordControls);

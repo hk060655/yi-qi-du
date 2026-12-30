@@ -41,8 +41,12 @@
         <div class="hero-copy">
           <h1 id="hero-title">用家人的声音<br>读英文绘本</h1>
           <p id="hero-note">长辈录一段中文，孩子就能听英文绘本。</p>
+          <div class="hero-flow" id="hero-flow" role="img" aria-label="准备书页照片和家人录音，即可用家人的声音朗读英文绘本。上传和录音的顺序不限。" hidden>
+            <span>书页照片</span><b aria-hidden="true">+</b><span>家人录音</span><b aria-hidden="true">→</b><span>英文朗读</span>
+          </div>
+          <p class="voice-next-step" id="home-voice-next" role="status" hidden></p>
           <div class="hero-actions">
-            <button class="button primary hero-action" id="hero-upload" type="button" aria-haspopup="dialog" hidden>
+            <button class="button primary hero-action" id="hero-upload" type="button" aria-haspopup="dialog" aria-describedby="home-voice-next" hidden>
               <svg class="icon" aria-hidden="true"><use href="#upload"></use></svg>上传绘本
             </button>
             <button class="button primary hero-action" id="hero-record" type="button" aria-haspopup="dialog">
@@ -99,7 +103,7 @@
             <button class="button primary play-button" id="play-page" type="button">
               <svg class="icon" aria-hidden="true"><use id="play-icon" href="#play"></use></svg><span id="play-label">播放本页</span>
             </button>
-            <button class="button outline play-button" id="play-book" type="button">
+            <button class="button outline play-button" id="play-book" type="button" aria-describedby="play-status">
               <svg class="icon" aria-hidden="true"><use id="play-book-icon" href="#play"></use></svg><span id="play-book-label">播放全书</span>
             </button>
           </div>
