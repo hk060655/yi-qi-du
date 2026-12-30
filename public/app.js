@@ -111,41 +111,47 @@ function newVoiceId() {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-function setPreparation(message = "") {
-  const status = byId("preparation-status");
+function setPreparation(message = "", book = null) {
+  const status = byId(book ? "reader-preparation-status" : "preparation-status");
   status.hidden = !message;
-  status.textContent = message;
+  if (status.textContent !== message) status.textContent = message;
 }
 
 function cancelPreparation() {
-  preparation?.abort();
+  preparation?.controller.abort();
   preparation = null;
   setPreparation();
+  setPreparation("", true);
 }
 
 async function voiceReference(voice) {
   return { transcript:voice.transcript, sample:await base64(voice.blob), consent:true, cloudConsent:voice.cloudConsent === true };
 }
 
-async function prepareVoice() {
-  if (!familyVoice || !localNarration || (cloudTrial && !familyVoice.cloudConsent) || !["ready","starting"].includes(engineState)) return;
-  cancelPreparation();
+async function prepareVoice(book = currentBook) {
+  if (!familyVoice || !localNarration || (cloudTrial && (!book || !familyVoice.cloudConsent)) || !["ready","starting"].includes(engineState)) return;
   const voice = familyVoice;
+  const scope = book?.id;
+  const key = `${voice.id}:${scope ?? "shelf"}`;
+  if (preparation?.key === key) return;
+  cancelPreparation();
+  if (book && !book.pages.some((page) => page.text?.trim())) return;
   const controller = new AbortController();
-  preparation = controller;
+  preparation = { controller, key };
   const { signal } = controller;
-  setPreparation("正在后台准备家人朗读…");
+  const statusUrl = `/api/narration/voice/${voice.id}${scope ? `?book=${encodeURIComponent(scope)}` : ""}`;
+  setPreparation("正在查询朗读进度…", book);
   try {
     let progress;
-    if (cloudTrial) {
-      const existing = await fetch(`/api/narration/voice/${voice.id}`, { signal, cache:"no-store" });
+    if (scope) {
+      const existing = await fetch(statusUrl, { signal, cache:"no-store" });
       if (existing.ok) {
         const state = await existing.json();
-        if (state.total) progress = state;
+        if (state.total && state.ready + state.pending + state.failed === state.total) progress = state;
       }
     }
     if (!progress) {
-      const body = JSON.stringify({ voiceId:voice.id, ...await voiceReference(voice) });
+      const body = JSON.stringify({ voiceId:voice.id, book:scope, ...await voiceReference(voice) });
       let response;
       for (let attempt = 0; attempt < 15; attempt++) {
         response = await fetch("/api/narration/prepare", {
@@ -160,23 +166,24 @@ async function prepareVoice() {
     while (!signal.aborted) {
       const { ready, total, pending } = progress;
       if (ready === total) {
-        setPreparation(`家人朗读已准备好 · ${ready} 页`);
+        setPreparation(book ? `朗读已准备好 · ${ready} / ${total} 页`
+          : `家人朗读已准备好 · ${ready} 页`, book);
         break;
       }
       if (!pending) {
-        setPreparation(`${ready} / ${total} 页已准备。剩余页点播放可重试。`);
+        setPreparation(`已准备 ${ready} / ${total} 页。剩余页点播放可重试。`, book);
         break;
       }
-      setPreparation(`正在后台准备家人朗读 · ${ready} / ${total} 页`);
+      setPreparation(`正在准备朗读 · 已准备 ${ready} / ${total} 页`, book);
       await new Promise((resolve) => setTimeout(resolve, 1600));
-      const status = await fetch(`/api/narration/voice/${voice.id}`, { signal, cache:"no-store" });
+      const status = await fetch(statusUrl, { signal, cache:"no-store" });
       if (!status.ok) throw new Error("无法读取准备进度");
       progress = await status.json();
     }
   } catch {
-    if (!signal.aborted) setPreparation("暂时无法读取后台准备进度。点播放仍可继续准备当前页。");
+    if (!signal.aborted) setPreparation("暂时无法读取朗读进度，点播放可以重试。", book);
   } finally {
-    if (preparation === controller) preparation = null;
+    if (preparation?.controller === controller) preparation = null;
   }
 }
 
@@ -257,6 +264,7 @@ function renderShelf() {
 function showShelf({ updateLocation = true, focus = true } = {}) {
   const lastBook = currentBook;
   stopPlayback();
+  if (lastBook) cancelPreparation();
   currentBook = null;
   byId("shelf-view").hidden = false;
   byId("reader").hidden = true;
@@ -298,7 +306,11 @@ function showBook(book, index, route = "replace", keepSequence = false) {
     else history.replaceState(null, "", url);
   }
   applyVoice();
-  if (opening) byId("reader-title").focus({ preventScroll: true });
+  if (opening) {
+    byId("reader-title").focus({ preventScroll: true });
+    if (selectedVoice()) void prepareVoice(book);
+    else cancelPreparation();
+  }
   window.scrollTo(0, 0);
 }
 
@@ -792,7 +804,6 @@ const configureBookImportForCloud = initBookImport((book) => {
   if (hasFamilyRecording()) preferFamily = true;
   showBook(book, 0, "push");
   setToast("绘本已保存到书架。");
-  void prepareVoice();
 });
 byId("delete-imported-book").addEventListener("click", async () => {
   const book = currentBook;

@@ -100,16 +100,18 @@ export function narrationCache(root, synthesize) {
     return job;
   }
 
-  async function status(id) {
-    const voice = voices.get(id);
+  async function status(id, pages) {
+    const voice = pages && !revoked.has(id) ? profile(id) : voices.get(id);
     if (!voice) return { total:0, ready:0, pending:0, failed:0 };
     const files = await voice.files;
-    const planned = [...voice.plan];
+    const planned = pages
+      ? pages.filter((page) => !removedBooks.has(page.book)).map((page) => pageKey(page.book, page.index, page.text))
+      : [...voice.plan];
     return {
       total: planned.length,
       ready: planned.filter((key) => files.has(key)).length,
-      pending: planned.filter((key) => voice.jobs.has(key)).length,
-      failed: planned.filter((key) => voice.failure.has(key) && !voice.jobs.has(key)).length
+      pending: planned.filter((key) => !files.has(key) && voice.jobs.has(key)).length,
+      failed: planned.filter((key) => !files.has(key) && voice.failure.has(key) && !voice.jobs.has(key)).length
     };
   }
 

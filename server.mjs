@@ -299,6 +299,13 @@ const narration = narrationCache(
   cloudTrial ? cloud.synthesize : synthesize
 );
 
+const findNarrationBook = (id) => books.get(id) ?? library.find(id);
+
+function narrationPages(shelf) {
+  return shelf.flatMap((book) => book.pages.flatMap((page, index) =>
+    page.text?.trim() ? [{ book:book.id, index, text:page.text }] : []));
+}
+
 async function prepareNarration(request, response, browser) {
   if (voiceState !== "ready") return sendJSON(response, 503, { error: "语音引擎尚未就绪。" });
   const body = await parseBody(request);
@@ -306,11 +313,11 @@ async function prepareNarration(request, response, browser) {
   if (!reference || !isVoiceId(body?.voiceId)) {
     return sendJSON(response, 400, { error: "请确认录音、中文原文和本人同意后再试。" });
   }
+  const selected = body.book === undefined ? null : await findNarrationBook(body.book);
+  if (body.book !== undefined && !selected) return sendJSON(response, 404, { error: "找不到这本绘本。" });
   if (!await ownsVoice(body.voiceId, browser, true)) return sendJSON(response, 404, { error: "找不到这个声音。" });
-  const shelf = cloudTrial ? [books.get("kite")] : [...books.values(), ...await library.list()];
-  const pages = shelf.flatMap((book) => book.pages.flatMap((page, index) =>
-    page.text ? [{ book:book.id, index, text:page.text }] : []
-  ));
+  const shelf = selected ? [selected] : cloudTrial ? [books.get("kite")] : [...books.values(), ...await library.list()];
+  const pages = narrationPages(shelf);
   try {
     return sendJSON(response, 202, await narration.prepare(body.voiceId, reference, pages));
   } catch (error) {
@@ -329,7 +336,7 @@ async function narrate(request, response, browser) {
     return sendJSON(response, 415, { error: "录音格式无效，请重新录音。" });
   }
   const body = await parseBody(request);
-  const book = books.get(body?.book) ?? await library.find(body?.book);
+  const book = await findNarrationBook(body?.book);
   const page = Number.isInteger(body?.page) ? book?.pages[body.page] : null;
   const useCache = isVoiceId(body?.voiceId);
   const reference = referenceFrom(body);
@@ -405,7 +412,12 @@ async function handleRequest(request, response) {
       }
       const voice = /^\/api\/narration\/voice\/([a-f0-9]{32})$/.exec(path);
       if (voice && request.method === "GET") {
-        const status = await ownsVoice(voice[1], browser) ? await narration.status(voice[1]) : { total: 0, ready: 0, pending: 0, failed: 0 };
+        const bookId = url.searchParams.get("book");
+        const book = bookId === null ? null : await findNarrationBook(bookId);
+        if (bookId !== null && !book) return sendJSON(response, 404, { error: "找不到这本绘本。" });
+        const status = await ownsVoice(voice[1], browser)
+          ? await narration.status(voice[1], book ? narrationPages([book]) : undefined)
+          : { total: 0, ready: 0, pending: 0, failed: 0 };
         return sendJSON(response, 200, status);
       }
       if (voice && request.method === "DELETE") {
