@@ -9,6 +9,7 @@ import { extname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { localLibrary } from "./local-library.mjs";
+import { serveWholeBookWav, wholeBookWav } from "./book-audio.mjs";
 import { isVoiceId, narrationCache } from "./narration-cache.mjs";
 import { cloudVoice, scanEnglishPage, trialUsage } from "./cloud-reading.mjs";
 
@@ -306,6 +307,31 @@ function narrationPages(shelf) {
     page.text?.trim() ? [{ book:book.id, index, text:page.text }] : []));
 }
 
+async function sendBookNarration(request, response, url, bookId, audioRequest, browser) {
+  const voiceId = url.searchParams.get("voice");
+  if (voiceId !== null && (recordingPreview || !isVoiceId(voiceId) || !await ownsVoice(voiceId, browser))) {
+    return sendJSON(response, 404, { error: "找不到这个声音。" });
+  }
+  const book = voiceId ? await findNarrationBook(bookId) : books.get(bookId);
+  if (!book || (cloudTrial && !voiceId && book.id !== "kite")) return sendJSON(response, 404, { error: "找不到这本绘本。" });
+  const pages = narrationPages([book]);
+  if (!pages.length) return sendJSON(response, 400, { error: "这本书没有可朗读的文字。" });
+  const tracks = voiceId ? await narration.cachedBookPages(voiceId, pages)
+    : pages.map(({ index }) => ({ page: index, path: join(webRoot, "demo", `${book.id}-${index + 1}.wav`) }));
+  if (!tracks) return sendJSON(response, 409, { error: "还有书页没有准备好，请等全部完成后播放。" });
+  let audio;
+  try {
+    audio = await wholeBookWav(tracks);
+  } catch (error) {
+    return sendJSON(response, error.code === "ENOENT" ? 409 : 422, {
+      error: error.code === "ENOENT" ? "还有书页没有准备好，请稍后再试。" : error.message
+    });
+  }
+  if (audioRequest) return serveWholeBookWav(request, response, audio);
+  const audioUrl = `/api/narration/book/${book.id}/audio${voiceId ? `?voice=${voiceId}` : ""}`;
+  return sendJSON(response, 200, { audioUrl, chapters: audio.chapters });
+}
+
 async function prepareNarration(request, response, browser) {
   if (voiceState !== "ready") return sendJSON(response, 503, { error: "语音引擎尚未就绪。" });
   const body = await parseBody(request);
@@ -403,6 +429,10 @@ async function handleRequest(request, response) {
       return sendJSON(response, 200, { voice: voiceState, recordingUrl, bookImport: library.canScan, narrationCache: !recordingPreview, cloudTrial });
     }
     if (cloudTrial && path === "/books.json" && request.method === "GET") return sendJSON(response, 200, [books.get("kite")]);
+    const wholeBook = /^\/api\/narration\/book\/([a-z0-9-]+)(\/audio)?$/.exec(path);
+    if (wholeBook && (request.method === "GET" || (request.method === "HEAD" && wholeBook[2]))) {
+      return await sendBookNarration(request, response, url, wholeBook[1], Boolean(wholeBook[2]), browser);
+    }
     if (path === "/api/narrate" && request.method === "POST" && !recordingPreview) {
       return await narrate(request, response, browser);
     }

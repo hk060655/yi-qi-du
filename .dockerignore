@@ -6,5 +6,6 @@
 !cloud-reading.mjs
 !local-library.mjs
 !narration-cache.mjs
+!book-audio.mjs
 !public/
 !public/**

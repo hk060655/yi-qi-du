@@ -115,6 +115,15 @@ export function narrationCache(root, synthesize) {
     };
   }
 
+  async function cachedBookPages(id, pages) {
+    if (revoked.has(id)) return null;
+    const voice = profile(id);
+    const files = await voice.files;
+    const paths = pages.map(({ book, index, text }) => ({ book, index, key: pageKey(book, index, text) }));
+    if (revoked.has(id) || paths.some(({ book, key }) => removedBooks.has(book) || !files.has(key))) return null;
+    return paths.map(({ index, key }) => ({ page: index, path: join(voice.directory, `${key}.wav`) }));
+  }
+
   async function prepare(id, reference, pages) {
     const voice = profile(id);
     const files = await voice.files;
@@ -193,5 +202,5 @@ export function narrationCache(root, synthesize) {
     }
   }
 
-  return { prepare, play, status, forgetVoice, forgetBook };
+  return { prepare, play, status, cachedBookPages, forgetVoice, forgetBook };
 }
